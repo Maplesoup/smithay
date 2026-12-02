@@ -256,6 +256,22 @@ where
     }
 }
 
+/// Calls `f` with the file descriptor of the pool holding an SHM buffer, and
+/// the buffer's placement in it, without mapping anything (post-wayland patch).
+///
+/// A compositor that forwards frames to another process can hand over the
+/// pool (duplicating the descriptor) and let that process read the buffer
+/// with `pread`, which also cannot fault if the client shrinks the pool.
+pub fn with_buffer_fd<F, T>(buffer: &wl_buffer::WlBuffer, f: F) -> Result<T, BufferAccessError>
+where
+    F: FnOnce(std::os::unix::io::BorrowedFd<'_>, BufferData) -> T,
+{
+    let data = buffer
+        .data::<ShmBufferUserData>()
+        .ok_or(BufferAccessError::NotManaged)?;
+    Ok(f(data.pool.fd(), data.data))
+}
+
 /// Call given closure with the contents of the given buffer for mutable access
 ///
 /// If the buffer is managed by the provided `ShmGlobal`, its contents are

@@ -185,6 +185,12 @@ impl Pool {
         self.inner.as_ref().unwrap().size()
     }
 
+    /// The pool's file descriptor (post-wayland patch: lets a compositor hand
+    /// the client's buffer to another process instead of copying it).
+    pub fn fd(&self) -> BorrowedFd<'_> {
+        self.inner.as_ref().unwrap().fd.as_fd()
+    }
+
     pub fn with_data<T, F: FnOnce(*const u8, usize) -> T>(&self, f: F) -> Result<T, ()> {
         self.inner.as_ref().unwrap().with_data(f)
     }
