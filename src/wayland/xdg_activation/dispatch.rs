@@ -53,6 +53,8 @@ where
 
                 if let Some(token_data) = activation_state.known_tokens.get(&token).cloned() {
                     state.request_activation(token, token_data, surface);
+                } else {
+                    state.request_unknown_activation(token, surface);
                 }
             }
 

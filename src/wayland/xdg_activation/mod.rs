@@ -269,6 +269,15 @@ pub trait XdgActivationHandler {
         token_data: XdgActivationTokenData,
         surface: WlSurface,
     );
+
+    /// A client has requested surface activation with a token this state didn't create:
+    /// one made elsewhere and handed to the client, such as by a parent compositor
+    /// when this one is nested, or by a session manager through `XDG_ACTIVATION_TOKEN`.
+    ///
+    /// The default ignores it, as unknown tokens always were.
+    fn request_unknown_activation(&mut self, token: XdgActivationToken, surface: WlSurface) {
+        let _ = (token, surface);
+    }
 }
 
 /// Data assoicated with an activation token protocol object.
