@@ -1158,6 +1158,9 @@ impl X11Wm {
             self.conn
                 .set_selection_owner(x11rb::NONE, selection.atom, selection.timestamp)?;
         }
+        // Sent now: nothing else may flush the connection for a while, and
+        // until then X clients don't know of the new selection.
+        self.conn.flush()?;
 
         Ok(())
     }
