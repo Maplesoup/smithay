@@ -314,6 +314,19 @@ impl XWmDnd {
             if offer_state.target == data[0] {
                 let mut pos_update = false;
                 offer_state.client_accepts = (data[1] & 1) != 0;
+                // XDND's status says whether the target would take the drop,
+                // not as which type: tell the source the first it offers
+                // (proxying sources relay it, as for wl_data_offer.accept).
+                let accepted = offer_state
+                    .client_accepts
+                    .then(|| {
+                        offer
+                            .source
+                            .metadata()
+                            .and_then(|m| m.mime_types.first().cloned())
+                    })
+                    .flatten();
+                offer.source.accepted(accepted);
 
                 if !offer_state.dropped {
                     let old_action = offer_state.preferred_action;
