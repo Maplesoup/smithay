@@ -197,7 +197,7 @@ use settings::{NameError, Value, XSettings};
 mod selection;
 mod surface;
 use self::dnd::XWmDnd;
-pub use self::dnd::XwmOfferData;
+pub use self::dnd::{XwmDndSource, XwmOfferData, start_xdnd_grab};
 use self::selection::*;
 pub use self::surface::*;
 
@@ -584,6 +584,29 @@ pub trait XwmHandler {
 
     /// WM has lost connection to X server
     fn disconnected(&mut self, _xwm: XwmId) {}
+
+    /// An X11 client started a drag (XDND) from the grab of the button or
+    /// touch `serial` on `seat`; `source` is its data. By default it runs as
+    /// Smithay's [`DnDGrab`](crate::input::dnd::DnDGrab)
+    /// ([`start_xdnd_grab`]). A compositor that runs drags elsewhere (a
+    /// nested one passing them on) takes it here, as it takes Wayland
+    /// clients' drags in `WaylandDndGrabHandler::dnd_requested`.
+    fn xdnd_requested(
+        &mut self,
+        xwm: XwmId,
+        dh: &DisplayHandle,
+        source: XwmDndSource,
+        seat: crate::input::Seat<Self>,
+        serial: crate::utils::Serial,
+        type_: crate::input::dnd::GrabType,
+    ) where
+        Self: Sized + SeatHandler + DndGrabHandler + 'static,
+        <Self as SeatHandler>::PointerFocus: DndFocus<Self>,
+        <Self as SeatHandler>::TouchFocus: DndFocus<Self>,
+    {
+        let _ = xwm;
+        start_xdnd_grab(self, dh, source, seat, serial, type_);
+    }
 }
 
 /// The runtime state of an reparenting XWayland window manager.

@@ -36,7 +36,7 @@ use crate::{
     backend::input::InputTime,
     input::{
         Seat, SeatHandler,
-        dnd::{DnDGrab, DndAction, DndFocus, DndGrabHandler, OfferData, Source, SourceMetadata},
+        dnd::{DnDGrab, DndAction, DndFocus, DndGrabHandler, GrabType, OfferData, Source, SourceMetadata},
         pointer::Focus,
     },
     utils::{IsAlive, Logical, Point, Serial},
@@ -275,27 +275,14 @@ impl XWmDnd {
         });
         xwm.dnd.xdnd_active.store(true, Ordering::Release);
 
-        // create the DndGrab
-        match (ptr_grab, touch_grab) {
-            (Some((seat, s1, start_data)), Some((_, s2, _))) if s1 >= s2 => {
-                // pointer_grab
-                let grab = DnDGrab::new_pointer(dh, start_data, source, seat.clone());
-                seat.get_pointer().unwrap().set_grab(data, grab, s1, Focus::Keep);
-            }
-            (Some((seat, serial, start_data)), None) => {
-                // pointer grab
-                let grab = DnDGrab::new_pointer(dh, start_data, source, seat.clone());
-                seat.get_pointer()
-                    .unwrap()
-                    .set_grab(data, grab, serial, Focus::Keep);
-            }
-            (_, Some((seat, serial, start_data))) => {
-                // touch_grab
-                let grab = DnDGrab::new_touch(dh, start_data, source, seat.clone());
-                seat.get_touch().unwrap().set_grab(data, grab, serial);
-            }
+        // the compositor runs the drag (by default, as a DndGrab)
+        let (seat, serial, type_) = match (ptr_grab, touch_grab) {
+            (Some((seat, s1, _)), Some((_, s2, _))) if s1 >= s2 => (seat, s1, GrabType::Pointer),
+            (Some((seat, serial, _)), None) => (seat, serial, GrabType::Pointer),
+            (_, Some((seat, serial, _))) => (seat, serial, GrabType::Touch),
             (None, None) => unreachable!(),
         };
+        data.xdnd_requested(id, dh, source, seat, serial, type_);
 
         Ok(())
     }
@@ -687,6 +674,41 @@ impl DndAction {
             DndAction::Move => atoms.XdndActionMove,
             DndAction::Ask => atoms.XdndActionAsk,
             DndAction::None => AtomEnum::NONE.into(),
+        }
+    }
+}
+
+/// Runs an X11 client's drag as Smithay's [`DnDGrab`] on `seat`, from the
+/// grab of the button or touch that started it: what
+/// [`XwmHandler::xdnd_requested`] does by default.
+pub fn start_xdnd_grab<D>(
+    data: &mut D,
+    dh: &DisplayHandle,
+    source: XwmDndSource,
+    seat: Seat<D>,
+    serial: Serial,
+    type_: GrabType,
+) where
+    D: SeatHandler + DndGrabHandler + 'static,
+    <D as SeatHandler>::PointerFocus: DndFocus<D>,
+    <D as SeatHandler>::TouchFocus: DndFocus<D>,
+{
+    match type_ {
+        GrabType::Pointer => {
+            let pointer = seat.get_pointer().unwrap();
+            let Some(start_data) = pointer.grab_start_data() else {
+                return source.cancel();
+            };
+            let grab = DnDGrab::new_pointer(dh, start_data, source, seat.clone());
+            pointer.set_grab(data, grab, serial, Focus::Keep);
+        }
+        GrabType::Touch => {
+            let touch = seat.get_touch().unwrap();
+            let Some(start_data) = touch.grab_start_data() else {
+                return source.cancel();
+            };
+            let grab = DnDGrab::new_touch(dh, start_data, source, seat.clone());
+            touch.set_grab(data, grab, serial);
         }
     }
 }
