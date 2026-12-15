@@ -773,6 +773,8 @@ pub struct XwmActiveDrag {
     pending_transfers: Arc<Mutex<HashMap<X11Window, (OwnedX11Window, OwnedFd)>>>,
 }
 
+/// An X11 client's drag's data and outcome, as a [`Source`]: given to
+/// [`XwmHandler::xdnd_requested`].
 #[derive(Debug)]
 pub struct XwmDndSource {
     xwm: XwmId,
@@ -1046,8 +1048,19 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
 
             None
         } else {
-            trace!("Wayland dnd grab entered Xwayland surface, taking over XDND_SELECTION");
-            if xwm.dnd.selection.owner != *xwm.dnd.selection.window {
+            // An X11 client's drag that the compositor relays (its source
+            // not client-local, wrapped): the target reads from that client,
+            // which keeps XDND_SELECTION, and answers the window manager.
+            let relayed = xwm
+                .dnd
+                .active_drag
+                .as_ref()
+                .is_some_and(|d| d.owner == xwm.dnd.selection.owner);
+            trace!(
+                relayed,
+                "Wayland dnd grab entered Xwayland surface, taking over XDND_SELECTION"
+            );
+            if xwm.dnd.selection.owner != *xwm.dnd.selection.window && !relayed {
                 xwm.conn
                     .set_selection_owner(*xwm.dnd.selection.window, xwm.atoms.XdndSelection, CURRENT_TIME)
                     .inspect_err(|err| warn!("Failed to take X11 DND_SELECTION: {:?}", err))
