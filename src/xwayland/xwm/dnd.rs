@@ -814,7 +814,27 @@ impl Source for XwmDndSource {
     }
 
     fn choose_action(&self, action: DndAction) {
-        self.state.lock().unwrap().active_action = action;
+        let mut state = self.state.lock().unwrap();
+        let changed = state.active_action != action;
+        state.active_action = action;
+        // The client hears it now, not at its next XdndPosition: it may not
+        // move again before it drops.
+        if !changed || state.x11 != X11State::Active || matches!(state.wayland, WlState::Cancelled) {
+            return;
+        }
+        if let (Some(conn), Some(source)) = (self.conn.upgrade(), state.source) {
+            let accepts = u32::from(action != DndAction::None);
+            let data = [*self.target, accepts | (1 << 1), 0, 0, action.to_x(&self.atoms)];
+            if let Err(err) = conn.send_event(
+                false,
+                source,
+                EventMask::NO_EVENT,
+                ClientMessageEvent::new(32, source, self.atoms.XdndStatus, data),
+            ) {
+                warn!("Failed to send XdndStatus: {:?}", err);
+            }
+            let _ = conn.flush();
+        }
     }
 
     fn send(&self, mime_type: &str, fd: OwnedFd) {
