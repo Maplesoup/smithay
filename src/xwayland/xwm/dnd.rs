@@ -1005,10 +1005,27 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
             let version = client_ver.min(DND_VERSION);
 
             let metadata = source.metadata()?;
+            // Text goes by its traditional atom (UTF8_STRING, TEXT) and by its
+            // MIME type's name too: GTK 4's XDND takes types by their names as
+            // MIME types, and doesn't know UTF8_STRING as text.
             let mime_types = metadata
                 .mime_types
                 .iter()
-                .filter_map(|mime| atom_from_mime(mime, &xwm.conn, &xwm.atoms).transpose())
+                .flat_map(|mime| {
+                    let named =
+                        matches!(mime.as_str(), "text/plain" | "text/plain;charset=utf-8").then(|| {
+                            xwm.conn
+                                .intern_atom(false, mime.as_bytes())
+                                .map(|c| c.reply_unchecked())
+                        });
+                    [atom_from_mime(mime, &xwm.conn, &xwm.atoms).transpose()]
+                        .into_iter()
+                        .chain(named.map(|r| match r {
+                            Ok(Ok(reply)) => reply.map(|r| Ok(r.atom)),
+                            Ok(Err(e)) | Err(e) => Some(Err(e)),
+                        }))
+                        .flatten()
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .inspect_err(|err| warn!("Failed to convert mime types: {:?}", err))
                 .ok()?;
