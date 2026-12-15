@@ -367,7 +367,13 @@ where
     }
 
     fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent) {
-        handle.button(data, event);
+        // Buttons go where motion does: to the initiator only while the grab
+        // keeps it focused (see `ptr_focus`). Until the first motion the
+        // handle's focus is still the initiator, which would otherwise hear
+        // the release that drops its own drag.
+        if self.ptr_focus().is_some() {
+            handle.button(data, event);
+        }
 
         if handle.current_pressed().is_empty() {
             // the user dropped, proceed to the drop
