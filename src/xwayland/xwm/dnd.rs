@@ -617,6 +617,21 @@ impl XWmDnd {
                 return Ok(());
             }
 
+            // Finished already: the drop succeeded.
+            if matches!(&state.wayland, &WlState::Done) {
+                drag.pending_transfers.lock().unwrap().remove(&drag.target);
+                let data = [*drag.target, 1 << 0, state.active_action.to_x(atoms), 0, 0];
+                conn.send_event(
+                    false,
+                    source,
+                    EventMask::NO_EVENT,
+                    ClientMessageEvent::new(32, source, atoms.XdndFinished, data),
+                )?;
+                conn.flush()?;
+                state.x11 = X11State::Finished;
+                return Ok(());
+            }
+
             if state.version >= 1 {
                 state.last_timestamp = Some(data[2]);
             }
@@ -728,6 +743,9 @@ enum WlState {
     Dropped,
     GotFd(String, OwnedFd),
     Finished,
+    /// Dropped and finished before the X client dropped (XdndDrop): it hears
+    /// XdndFinished then.
+    Done,
 }
 
 #[derive(Debug)]
@@ -771,7 +789,9 @@ impl Drop for XwmDndSource {
     fn drop(&mut self) {
         if let Some(conn) = self.conn.upgrade() {
             let mut state = self.state.lock().unwrap();
-            state.wayland = WlState::Finished;
+            if !matches!(state.wayland, WlState::Done) {
+                state.wayland = WlState::Finished;
+            }
             if state.mapped {
                 let _ = conn.unmap_window(*self.target);
                 let _ = conn.flush();
@@ -892,9 +912,15 @@ impl Source for XwmDndSource {
                 let _ = conn.flush();
             }
             state.x11 = X11State::Finished;
+            state.wayland = WlState::Finished;
+        } else if matches!(state.wayland, WlState::Dropped) && state.x11 == X11State::Active {
+            // The target took the drop before the X client dropped (a
+            // compositor that ran the drag elsewhere can learn the outcome
+            // first): the client's XdndDrop is answered then.
+            state.wayland = WlState::Done;
+        } else {
+            state.wayland = WlState::Finished;
         }
-
-        state.wayland = WlState::Finished;
     }
 
     fn is_client_local(&self, target: &dyn Any) -> bool {
