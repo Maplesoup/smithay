@@ -293,9 +293,46 @@ pub enum WmWindowProperty {
     Pid,
     Opacity,
     FrameExtents,
+    /// `_NET_WM_ICON`: read it with [`X11Surface::icon`].
+    Icon,
     /// An unrecognized atom changed; forwarded so the compositor can react to
     /// compositor/application-specific properties.
     Other(Atom),
+}
+
+/// One picture of a window's icon (`_NET_WM_ICON`), from [`X11Surface::icon`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WmIcon {
+    /// Its width in pixels.
+    pub width: u32,
+    /// Its height in pixels.
+    pub height: u32,
+    /// `width` x `height` pixels, row by row, each `0xAARRGGBB` with
+    /// straight (not premultiplied) alpha.
+    pub argb: Vec<u32>,
+}
+
+/// `_NET_WM_ICON`'s value: pictures, each its width, its height and its
+/// pixels, until the value or `max_pixels` runs out.
+fn parse_net_wm_icon(mut values: &[u32], max_pixels: usize) -> Vec<WmIcon> {
+    let mut icons = Vec::new();
+    let mut left = max_pixels;
+    while let [width, height, rest @ ..] = values {
+        let Some(count) = (*width as usize)
+            .checked_mul(*height as usize)
+            .filter(|&c| c > 0 && c <= rest.len() && c <= left)
+        else {
+            break;
+        };
+        icons.push(WmIcon {
+            width: *width,
+            height: *height,
+            argb: rest[..count].to_vec(),
+        });
+        left -= count;
+        values = &rest[count..];
+    }
+    icons
 }
 
 /// https://x.org/releases/X11R7.6/doc/xorg-docs/specs/ICCCM/icccm.html#input_focus
@@ -1610,6 +1647,7 @@ impl X11Surface {
                 state.opaque_region_dirty = true;
                 Ok(None)
             }
+            atom if atom == self.atoms._NET_WM_ICON => Ok(Some(WmWindowProperty::Icon)),
             atom if atom == self.atoms._GTK_FRAME_EXTENTS => {
                 self.update_toolkit_frame_extents()?;
                 Ok(Some(WmWindowProperty::FrameExtents))
@@ -1926,6 +1964,37 @@ impl X11Surface {
             x if x == self.atoms.UTF8_STRING => Ok(String::from_utf8(bytes).ok()),
             _ => Ok(None),
         }
+    }
+
+    /// The window's icon (`_NET_WM_ICON`): its pictures, each `width` x
+    /// `height` ARGB pixels (straight alpha, one `u32` each, row by row), in
+    /// the order the client set them. Read from the X server on each call
+    /// (icons can be large, so they aren't kept), at most `max_pixels`
+    /// pixels in all; a malformed or missing property gives none, and a
+    /// picture past the limit ends the list.
+    pub fn icon(&self, max_pixels: usize) -> Result<Vec<WmIcon>, ConnectionError> {
+        let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
+        // Each picture's two size words and its pixels, in 32-bit units.
+        let words = u32::try_from(max_pixels.saturating_add(64)).unwrap_or(u32::MAX);
+        let reply = match conn
+            .get_property(
+                false,
+                self.window,
+                self.atoms._NET_WM_ICON,
+                AtomEnum::CARDINAL,
+                0,
+                words,
+            )?
+            .reply_unchecked()
+        {
+            Ok(Some(reply)) => reply,
+            Ok(None) | Err(ConnectionError::ParseError(_)) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let Some(values) = reply.value32() else {
+            return Ok(Vec::new());
+        };
+        Ok(parse_net_wm_icon(&values.collect::<Vec<u32>>(), max_pixels))
     }
 
     fn read_window_property_u32(&self, atom: impl Into<Atom>) -> Result<Option<u32>, ConnectionError> {
@@ -2553,4 +2622,35 @@ fn fetch_opaque_regions(
         .map(|rects| RegionAttributes { rects });
 
     Ok(opaque_region)
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::{WmIcon, parse_net_wm_icon};
+
+    #[test]
+    fn net_wm_icon_pictures_are_read_in_order_and_bounded() {
+        let value = [2, 1, 0xff00_0000, 0x80ff_0000, 1, 1, 0xffff_ffff];
+        let icons = parse_net_wm_icon(&value, 16);
+        assert_eq!(
+            icons,
+            [
+                WmIcon {
+                    width: 2,
+                    height: 1,
+                    argb: vec![0xff00_0000, 0x80ff_0000]
+                },
+                WmIcon {
+                    width: 1,
+                    height: 1,
+                    argb: vec![0xffff_ffff]
+                },
+            ]
+        );
+        // The limit ends the list; a short or empty picture is malformed.
+        assert_eq!(parse_net_wm_icon(&value, 2).len(), 1);
+        assert!(parse_net_wm_icon(&[4, 4, 1, 2], 64).is_empty());
+        assert!(parse_net_wm_icon(&[0, 3], 64).is_empty());
+        assert!(parse_net_wm_icon(&[u32::MAX, u32::MAX, 1], usize::MAX).is_empty());
+    }
 }

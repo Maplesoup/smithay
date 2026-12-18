@@ -229,6 +229,7 @@ mod atoms {
             _NET_WM_MOVERESIZE,
             _NET_WM_PID,
             _NET_WM_WINDOW_OPACITY,
+            _NET_WM_ICON,
             _NET_WM_WINDOW_TYPE,
             _NET_WM_WINDOW_TYPE_COMBO,
             _NET_WM_WINDOW_TYPE_DESKTOP,
